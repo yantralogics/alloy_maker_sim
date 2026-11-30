@@ -5,7 +5,7 @@
  */
 (function (root) {
   'use strict';
-  const VERSION = '0.5.0';
+  const VERSION = '0.5.1';
   const MELT_CLASSES = ['primary', 'hardener', 'internal_scrap', 'purchased_scrap'];
   const TOL = 1e-6;
   // Melt-mix groups: share of melt lbs (heel included in the total) coming from these melt classes.
@@ -410,7 +410,8 @@
     return diag;
   }
 
-  /* solveScenario(highs, scenario, {mode:'cost'|'target', costTolPct, marginals:bool})
+  /* solveScenario(highs, scenario, {mode:'cost'|'target', costTolPct, marginals:bool, baseline})
+   * Returns the result plus `models`: every LP solved for it ({ key, title, note, lp }), in order.
    * mode 'target' (default): cheapest first, then closest to target within costTolPct of the cheapest cost.
    */
   // Same scenario with every must-use (min / exact lbs) override removed.
@@ -452,14 +453,18 @@
       const diagnosis = elasticDiagnose(highs, p);
       if (hasMandates) diagnosis.mandates = free;
       if (hasPins) diagnosis.pins = baseline.feasible ? { feasible: true, cost: baseline.cheapestCost } : { feasible: false };
-      return { status: 'infeasible', highsStatus: r1.Status, validation: v, classConflicts, lp: lpCost, diagnosis, solveMs: r1.ms };
+      const models = [{ key: 'cost', title: 'Stage 1: cheapest charge', note: 'Minimise total cost. HiGHS found no feasible solution.', lp: lpCost }];
+      for (const [k, t] of [['spec', 'Diagnosis: accept off-spec chemistry'], ['inventory', 'Diagnosis: change inventory / caps']])
+        if (diagnosis[k]?.lp) models.push({ key: `elastic_${k}`, title: t, note: 'Elastic model: penalised slack lets limits be broken; the slack used is the smallest fix.', lp: diagnosis[k].lp });
+      return { status: 'infeasible', highsStatus: r1.Status, validation: v, classConflicts, lp: lpCost, models, diagnosis, solveMs: r1.ms };
     }
     const costOnly = parse(p, r1);
-    let final = costOnly, lpTarget = null, dev = null;
+    let final = costOnly, lpTarget = null, lpStable = null, dev = null, targetCap = null;
     if (mode === 'target' && hasTargets) {
       // A pinned charge gets no more target-seeking budget than the unpinned charge spent, so its cost
       // change is the pin's own cost and a pin at the current value reproduces the baseline.
       const cap = hasPins && baseline.feasible ? Math.max(costOnly.cost, baseline.cost) : costOnly.cost * (1 + tol);
+      targetCap = cap;
       lpTarget = buildLP(p, { mode: 'target', costCap: cap + 1e-6 });
       const r2 = runHighs(highs, lpTarget);
       if (isOptimal(r2)) { final = parse(p, r2); final.solveMs += costOnly.solveMs; dev = r2.ObjectiveValue; }
@@ -469,14 +474,21 @@
       if (baseline.feasible) {
         // Among charges as cheap (and as close to target) as this one, take the one nearest the baseline.
         const base = Object.fromEntries(baseline.result.recipe.map(r => [p.items.find(i => i.id === r.id)?.v, r.lbs]));
-        const rs = runHighs(highs, buildLP(p, { mode: 'stable', base, costCap: final.cost + Math.max(0.01, final.cost * 1e-7), devCap: dev === null ? null : dev * (1 + 1e-6) + 1e-7 }));
+        lpStable = buildLP(p, { mode: 'stable', base, costCap: final.cost + Math.max(0.01, final.cost * 1e-7), devCap: dev === null ? null : dev * (1 + 1e-6) + 1e-7 });
+        const rs = runHighs(highs, lpStable);
         if (isOptimal(rs)) { const ms = final.solveMs; final = parse(p, rs); final.solveMs = ms + rs.ms; }
       }
       pinInfo = pinChanges(sc, final, baseline);
     }
     const out = {
       status: 'optimal', mode: mode === 'target' && hasTargets ? 'target' : 'cost', validation: v, classConflicts,
-      result: final, cheapest: costOnly, lp: lpCost, lpTarget,
+      result: final, cheapest: costOnly, lp: lpCost, lpTarget, lpStable,
+      // Every model solved for this result, in order, for display (Advanced tab).
+      models: [
+        { key: 'cost', title: 'Stage 1: cheapest charge', note: `Minimise total cost. Optimum $${Math.round(costOnly.cost).toLocaleString('en-US')}. Binding constraints, duals and savings come from this model.`, lp: lpCost },
+        ...(lpTarget ? [{ key: 'target', title: 'Stage 2: closest to target', note: `Minimise weighted distance from the aims (dP/dM variables, one tgt_ row per aimed element), with cost capped at $${Math.round(targetCap).toLocaleString('en-US')} (costcap row)${hasPins && baseline.feasible ? ': the larger of the pinned cheapest cost and the unpinned charge\'s cost' : `: cheapest + ${+(tol * 100).toFixed(2)}% tolerance`}.`, lp: lpTarget }] : []),
+        ...(lpStable ? [{ key: 'stable', title: `Stage ${lpTarget ? 3 : 2}: closest to the unpinned charge`, note: `Among charges as cheap (costcap)${dev !== null ? ' and as close to target (devcap)' : ''} as the previous stage, minimise lbs moved from the unpinned recipe (stb_ rows, mU/mD variables), so the pin only changes what it must.`, lp: lpStable }] : [])
+      ],
       // Duals, binding constraints and reduced costs come from the cost-only solve (they explain cost).
       binding: costOnly.binding.map(b => ({ ...b, label: describeRow(b.row, p) })),
       pins: pinInfo,

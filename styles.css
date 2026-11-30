@@ -135,3 +135,7 @@ details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;alig
 /* Why this recipe: binding constraints first, full width; unused inventory below, secondary. */
 table.why{width:100%}
 .tabpanel h3.minor{font-size:14px;color:var(--mute);margin-top:28px}
+
+/* Advanced tab: one collapsible block per LP model solved. */
+.lpmodel{border-top:1px solid var(--rule);padding-top:4px}.lpmodel + .lpmodel{margin-top:8px}
+.lpmodel summary{font-size:15px}

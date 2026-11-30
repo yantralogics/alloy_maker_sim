@@ -6,7 +6,7 @@
 <title>Alloy Maker Simulator</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=0.5.0">
+<link rel="stylesheet" href="styles.css?v=0.5.1">
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
@@ -75,10 +75,9 @@
         <p class="note">Edit the scenario (elements, inventory, alloy, furnace, overrides such as <code>{"SCR-UBC":{"lockLbs":20000}}</code>, classLimits), then solve it.</p>
         <textarea id="json" spellcheck="false"></textarea>
         <div class="row"><button id="solveJson" disabled>Solve pasted scenario</button><button class="ghost" id="copyJson">Copy JSON</button><span class="tag" id="jsonMsg"></span></div>
-        <h3>LP model</h3>
-        <p class="note">The cost-only model in CPLEX LP format, generated from the scenario. Duals and marginal values come from this model.</p>
-        <div class="row"><button class="ghost" id="copyLp">Copy LP</button><span class="tag" id="copyMsg"></span></div>
-        <pre id="lp"></pre>
+        <h3>LP models</h3>
+        <p class="note">Every model HiGHS solved for this result, in the order it solved them, in CPLEX LP format. "Cheapest, then closest to target" is two models; a pin adds a third. Paste any of them into another LP solver to check it.</p>
+        <div id="lpModels"></div>
         <h3>Solver tests</h3>
         <p class="note">The same suite runs in Node (<code>npm test</code>). Chemistry is recomputed independently from each recipe.</p>
         <div class="row"><button class="ghost" id="runTests" disabled>Run tests</button><span id="testSum" class="tag"></span></div>
@@ -98,10 +97,10 @@
 <script>// Any script error during start-up would otherwise leave "Loading HiGHS…" on screen.
 addEventListener('error', e => { const s = document.getElementById('status'); if (s) s.textContent = 'Page error: ' + e.message + ' (try a hard reload)'; });</script>
 <!-- ?v= busts the browser cache when the app version changes; bump it here, on styles.css, and VERSION in alloy-core.js -->
-<script src="highs.js?v=0.5.0"></script>
-<script src="alloy-core.js?v=0.5.0"></script>
-<script src="sample-data.js?v=0.5.0"></script>
-<script src="alloy-tests.js?v=0.5.0"></script>
+<script src="highs.js?v=0.5.1"></script>
+<script src="alloy-core.js?v=0.5.1"></script>
+<script src="sample-data.js?v=0.5.1"></script>
+<script src="alloy-tests.js?v=0.5.1"></script>
 <script>
 {
   const $ = id => document.getElementById(id);
@@ -252,9 +251,9 @@ addEventListener('error', e => { const s = document.getElementById('status'); if
     last = { out, sc };
     if (out.status === 'invalid') {
       $('out').innerHTML = `<div class="alert" style="margin-top:20px"><b>Input problems</b><ul>${out.validation.errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
-      $('lp').textContent = ''; $('why').innerHTML = '<p class="note">No recipe to explain: fix the input problems first.</p>'; return;
+      showModels(null); $('why').innerHTML = '<p class="note">No recipe to explain: fix the input problems first.</p>'; return;
     }
-    $('lp').textContent = out.lp;
+    showModels(out);
     if (out.status === 'infeasible') {
       const d = out.diagnosis, list = k => !d[k]?.feasible ? '<li>No relaxation of this kind fixes it.</li>' : d[k].violations.map(v => `<li>${esc(v.text)}</li>`).join('') || '<li>None needed.</li>';
       $('out').innerHTML = `<section><div class="alert"><h2 class="bad">No in-spec charge exists</h2>
@@ -509,7 +508,19 @@ addEventListener('error', e => { const s = document.getElementById('status'); if
     for (const r of $('invRows').rows) r.hidden = !!q && !r.cells[0].textContent.toLowerCase().includes(q);
   });
 
-  $('copyLp').addEventListener('click', () => copy($('lp').textContent, $('copyMsg')));
+  // ---- LP models (Advanced tab): one block per model solved ----
+  let shownModels = [];
+  function showModels(out) {
+    shownModels = out?.models || [];
+    $('lpModels').innerHTML = shownModels.map((m, i) => `<details class="lpmodel" open><summary>${esc(m.title)}</summary>
+      <p class="note">${esc(m.note)}</p>
+      <div class="row"><button class="ghost" data-copy-lp="${i}">Copy this model</button><span class="tag" id="copyMsg${i}"></span></div>
+      <pre>${esc(m.lp)}</pre></details>`).join('') || '<p class="note">No model: fix the input problems first.</p>';
+  }
+  $('lpModels').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-copy-lp]'); if (!b) return;
+    const i = +b.dataset.copyLp; copy(shownModels[i].lp, $('copyMsg' + i));
+  });
   $('copyJson').addEventListener('click', () => copy($('json').value, $('jsonMsg')));
   $('solve').addEventListener('click', () => { scenario = currentScenario(); fillJson(); solve(scenario); });
   $('alloy').addEventListener('change', () => { chemPins = {}; $('solve').click(); });

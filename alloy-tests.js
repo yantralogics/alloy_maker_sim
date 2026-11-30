@@ -206,6 +206,22 @@
       near(a.result.cost, b.result.cost, 1e-6, 'cost'); near(a.pins.delta, b.pins.delta, 1e-6, 'delta');
     });
 
+    t('Every model solved is returned for display, in order', () => {
+      const keys = o => o.models.map(m => m.key).join(',');
+      const cost = Core.solveScenario(highs, Sample.scenario('7075'), { mode: 'cost', marginals: false });
+      assert(keys(cost) === 'cost', `cost mode: ${keys(cost)}`);
+      const tgt = Core.solveScenario(highs, Sample.scenario('7075'), { mode: 'target', costTolPct: 5, marginals: false });
+      assert(keys(tgt) === 'cost,target', `target mode: ${keys(tgt)}`);
+      const m2 = tgt.models[1].lp;
+      assert(/\btgt_Cu:/.test(m2) && /\bdP_Cu\b/.test(m2) && /\bcostcap:/.test(m2), 'stage 2 lacks target rows or cost cap');
+      assert(!/\btgt_/.test(tgt.models[0].lp), 'stage 1 should be cost only');
+      const pin = Core.solveScenario(highs, Sample.scenario('7075', { chemPins: { Mg: 2.6 } }), { mode: 'target', marginals: false });
+      assert(keys(pin) === 'cost,target,stable' && /\bstb_/.test(pin.models[2].lp), `pinned: ${keys(pin)}`);
+      const bad = Core.solveScenario(highs, Sample.scenario('6061', { chemPins: { Fe: 0.03 } }), { mode: 'cost' });
+      assert(bad.models[0].key === 'cost' && bad.models.some(m => m.key === 'elastic_spec'), `infeasible: ${keys(bad)}`);
+      return `target: ${tgt.models.map(m => m.title).join(' → ')}`;
+    });
+
     t('Unreachable pin is diagnosed as the cause', () => {
       const out = Core.solveScenario(highs, Sample.scenario('6061', { chemPins: { Fe: 0.03 } }), { mode: 'cost' });
       assert(out.status === 'infeasible', `status ${out.status}`);
